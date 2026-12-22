@@ -9,6 +9,7 @@ Shared defaults for every PooPals repo. This repo is public so GitHub applies th
 | `.github/workflows/dependabot-automerge.yml` | Reusable workflow: waits for the Jenkins `pr-head` status, then merges Dependabot minor/patch PRs |
 | `scripts/check-title.sh` | The rules; used by the workflow and, copied as `commit-msg`, by the local hook |
 | `scripts/next-version.sh` | Computes the next release version from the last tag and the commits since |
+| `scripts/get-installation-token.sh` | Mints a GitHub App installation token, for CI jobs that push tags, create releases or open PRs |
 
 ## PR rules
 
@@ -50,3 +51,30 @@ The squashed PR title becomes the commit on `main`, so it carries the rules:
 It takes the latest `vX.Y.Z` tag reachable from `ref` and bumps it from the commit subjects since:
 `!` or a `BREAKING CHANGE:` footer is a major, `feat` a minor, anything else a patch. Docs-only ranges
 and empty ranges give `RELEASE=false`. Tags must be fetched (`git fetch --tags`).
+
+## GitHub App tokens
+
+`scripts/get-installation-token.sh <app-id> <private-key.pem> <installation-id>` prints an installation token
+for the GitHub App (valid for one hour). It needs `openssl`, `curl` and `jq`, and exits non-zero with nothing on
+stdout when GitHub returns no token. Jenkins jobs fetch it pinned to a commit, like `next-version.sh`, and keep
+the key and token out of the log:
+
+```groovy
+String githubInstallationToken() {
+    sh '''
+        set +x
+        curl -fsSL "$GET_INSTALLATION_TOKEN_URL" -o get-installation-token.sh
+        echo "$JENKINS_GITHUB_APP_PRIVATE_KEY" > private_key.pem
+        chmod 600 private_key.pem
+    '''
+    String token = sh(
+        script: 'set +x; bash get-installation-token.sh "$GITHUB_APP_ID" private_key.pem "$GITHUB_APP_INSTALLATION_ID"',
+        returnStdout: true
+    ).trim()
+    sh 'rm -f private_key.pem'
+    return token
+}
+```
+
+`GITHUB_APP_ID`, `GITHUB_APP_INSTALLATION_ID` and `JENKINS_GITHUB_APP_PRIVATE_KEY` come from the Jenkins agents'
+environment. The App's installation must include the repo the token is used on.
